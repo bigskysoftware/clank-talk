@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+* Added a `tainted` mark in the audit for each file change while inputs are not approved, and `npx clank-talk taint changes` to see those changes with the diff and the inputs
+* Added `taint asks before new hosts in writes`: a write that adds a URL or a host name not in `allow fetch from` asks the human (a heuristic)
+* Added `let the judge check tainted changes`: before a commit while tainted, the judge reads the diff and the inputs; suspect or unsure asks the human
+
 ## [0.1.4] - 2026-11-18
 
 * [Added](https://github.com/bigskysoftware/clank-talk/commit/eeee775) `CLANK_TALK=on|off` and `CLANK_TALK_ALLOW` env vars, for apps that start agents, such as mr-klanky

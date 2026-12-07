@@ -739,6 +739,7 @@ where:
 - `commit`: a `git commit`.
 - `network runs`: a `run` or `start` with the network, or with no sandbox.
 - `new hosts`: a `fetch` to a host that is not in an `allow fetch from` line.  (A new host also asks in a clean session; this adds the list of inputs to that question.)
+- `new hosts in writes`: a write that adds a URL or a host name that is not in an `allow fetch from` line, such as code that sends data to a new server.  This is a heuristic: code that builds the host name at run time (with `+`, or base64) gets past it.
 
 For anything else, a hook can check `the session is untrusted` itself:
 
@@ -806,6 +807,17 @@ In Claude Code, you can show ClankTalk in your status line with `npx clank-talk 
 
 </aside>
 
+#### Changes While Tainted
+
+Each file change while your session is tainted gets a `tainted` mark in the audit, with the inputs that were not approved then.  To see those changes, with the diff and the inputs:
+
+```bash
+$ npx clank-talk taint changes          # the files, the inputs, and the diff
+$ npx clank-talk taint changes --json   # the same, for a CI step
+```
+
+When you approve the inputs later, the changes keep their marks, and show who approved each input and when.
+
 #### LLM Judging
 
 If you do not want to read every input yourself you can use a _judge_ model can read them for you and say `clean`, `suspect` or `unsure`:
@@ -839,10 +851,15 @@ judge untrusted inputs automatically
 
 # a clean verdict approves the input, so you get no question for it
 let the judge approve clean inputs
+
+# before a commit while tainted, the judge reads the diff and the inputs:
+# suspect or unsure asks you
+let the judge check tainted changes
 ```
 
 - `npx clank-talk taint off` and `npx clank-talk taint on` change the setting from your terminal.  They win over `taint on` and `taint off`, but not over `taint required`.
 - `judge with prompt '...'` replaces the prompt of the judge.
+- `let the judge check tainted changes` asks if the diff of a commit does what an untrusted input told it to.  The judge is a model, so it gives no guarantee: an attack made for the judge can fool it too.
 - A [team policy](policy.html) can hold `taint required` too.
 
 ### Turning ClankTalk On and Off {#on-off}

@@ -12,9 +12,11 @@ const MAX_EDITS = 1000;
 /**
  * The "changed files" text: one entry for each file, the first text before against the last text after.
  * @param {{ path: string, before: string|null, after: string|null }[]} changes  in the order they happened
+ * @param {{ fileLines?: number, allLines?: number }} [limits]  the changed lines to show, for each file and for all
  * @returns {string}
  */
-export function changedFiles(changes) {
+export function changedFiles(changes, limits = {}) {
+  const fileLines = limits.fileLines ?? MAX_FILE_LINES;
   const files = new Map();
   for (const change of changes) {
     const file = files.get(change.path);
@@ -25,7 +27,7 @@ export function changedFiles(changes) {
     }
   }
   const lines = [];
-  let budget = MAX_ALL_LINES;
+  let budget = limits.allLines ?? MAX_ALL_LINES;
   for (const [path, file] of files) {
     if (file.before === null && file.after !== null) {
       const count = splitLines(file.after).length;
@@ -36,14 +38,14 @@ export function changedFiles(changes) {
       lines.push(path + "  (no change)");
     } else {
       lines.push(path);
-      budget = diffLines(file.before, file.after, budget, lines);
+      budget = diffLines(file.before, file.after, budget, lines, fileLines);
     }
   }
   return lines.join("\n");
 }
 
 // add the changed lines of one file to "out"; gives back what is left of the budget for all files
-function diffLines(before, after, budget, out) {
+function diffLines(before, after, budget, out, fileLines) {
   const entries = lineEntries(splitLines(before), splitLines(after));
   const width = String(entries.length === 0 ? 1 : Math.max(...entries.map((e) => e.number))).length;
   // show a context line only if it is next to a change
@@ -61,7 +63,7 @@ function diffLines(before, after, budget, out) {
   let last = -1;
   for (let index = 0; index < entries.length; index++) {
     const e = entries[index];
-    const full = shown >= MAX_FILE_LINES || budget <= 0;
+    const full = shown >= fileLines || budget <= 0;
     if (e.mark === " " && (!near(index) || full)) {
       continue;
     }

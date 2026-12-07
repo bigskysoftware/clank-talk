@@ -12,7 +12,7 @@ import { Pattern, PatternWorker, PATTERN_TIME_LIMIT } from "./patterns.js";
 import { keepItems, withNotes } from "./keeping.js";
 import { sandboxKind, installDirs, sandboxPlan, makeHome, wrapCommand, selfTest } from "./sandbox.js";
 import * as untrusted from "./untrusted.js";
-import { judgeLines, judgeText } from "./judge.js";
+import { judgeChange, judgeLines, judgeText } from "./judge.js";
 import { runSubagent, anthropicModel, SubagentError, API_URL } from "./subagent.js";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
@@ -336,6 +336,8 @@ async function execute(source, options, execution) {
     keepUntrustedBytes: agents.keepUntrustedBytes || untrusted.DEFAULT_KEEP_BYTES,
     // the actions that ask while untrusted inputs are not approved: "taint asks before", or a light default
     taintAsks: agents.taintAsks || DEFAULT_TAINT_ASKS,
+    // the changes of this script that are in the tainted changes store already
+    taintedChanges: new WeakSet(),
     // the .talk file of the tool or hook now running; null for the script
     file: null,
     // the scripts that undo can take back, oldest first; a host keeps it for a session
@@ -1235,6 +1237,7 @@ const AGENTS_TALK_ONLY = {
   taintAsks: "taint asks before",
   useModel: "use model",
   judgeApproves: "let the judge approve clean inputs",
+  judgeChecksChanges: "let the judge check tainted changes",
   judgeAutomatically: "judge untrusted inputs automatically",
   judgePrompt: "judge with prompt",
   allowSecret: "allow secret",
@@ -1246,7 +1249,7 @@ const AGENTS_TALK_ONLY = {
 // read and parse @/AGENTS.talk and the files it imports
 // gives { definitions: name to tool node, allowedEnv, errors }
 async function loadAgentsTalk(root, hostTools) {
-  const result = { definitions: Object.create(null), allowedEnv: [], allowedChanges: [], allowedFetch: [], trustedFetch: [], trustWhere: null, allowedSecrets: [], harnessTools: [], untrustedHarnessTools: [], requireClankTalk: false, useModel: null, judge: { model: null, approves: false, automatically: false, prompt: null }, keepAudit: null, taint: null, taintAsks: null, keepUntrustedBytes: null, auditFormat: "text", outputLimit: null, hooks: [], allows: [], errors: [] };
+  const result = { definitions: Object.create(null), allowedEnv: [], allowedChanges: [], allowedFetch: [], trustedFetch: [], trustWhere: null, allowedSecrets: [], harnessTools: [], untrustedHarnessTools: [], requireClankTalk: false, useModel: null, judge: { model: null, approves: false, automatically: false, checksChanges: false, prompt: null }, keepAudit: null, taint: null, taintAsks: null, keepUntrustedBytes: null, auditFormat: "text", outputLimit: null, hooks: [], allows: [], errors: [] };
   try {
     await fs.access(nodePath.join(root, AGENTS_TALK));
   } catch (err) {
@@ -1364,8 +1367,8 @@ async function loadAgentsTalk(root, hostTools) {
         continue;
       }
       // the judge lines; see src/md/features/taint.md
-      if (definition.type === "judgeApproves" || definition.type === "judgeAutomatically" || definition.type === "judgePrompt") {
-        const field = { judgeApproves: "approves", judgeAutomatically: "automatically", judgePrompt: "prompt" }[definition.type];
+      if (definition.type === "judgeApproves" || definition.type === "judgeAutomatically" || definition.type === "judgeChecksChanges" || definition.type === "judgePrompt") {
+        const field = { judgeApproves: "approves", judgeAutomatically: "automatically", judgeChecksChanges: "checksChanges", judgePrompt: "prompt" }[definition.type];
         if (result.judge[field] !== false && result.judge[field] !== null) {
           result.errors.push({ message: "Only one line of each kind is allowed for the judge", ...where });
         } else {
@@ -2926,7 +2929,9 @@ async function runGit(command, state) {
   }
   await runHooks("before", ["git"], step, state, command);
   // in an untrusted session, a commit and a push ask the human
-  if (command.operation === "commit") {
+  // with "let the judge check tainted changes", the judge comes after the config check below, and asks there
+  const judgeCommit = command.operation === "commit" && (await judgeChecksCommit(state));
+  if (command.operation === "commit" && !judgeCommit) {
     await askUntrusted(state, "commit", "Commit '" + (step.message === undefined ? "" : step.message) + "'", command);
   } else if (command.operation === "push") {
     await askUntrusted(state, "push", step.tag === undefined ? "Push to origin" : "Push tag " + step.tag + " to origin", command);
@@ -2942,6 +2947,9 @@ async function runGit(command, state) {
       "A human must remove these settings from .git/config.",
       command,
     );
+  }
+  if (judgeCommit) {
+    await judgeTaintedCommit(state, step, env, command);
   }
 
   if (command.operation === "rebase") {
@@ -4599,6 +4607,64 @@ async function askUntrusted(state, kind, action, node) {
   throw new ScriptError("The human did not approve this while untrusted inputs are not approved: " + shown + askReason(state) + ".", node);
 }
 
+// "let the judge check tainted changes" applies: taint is on, and inputs are not approved
+async function judgeChecksCommit(state) {
+  return state.taintMode !== "off" && state.judge.checksChanges === true && (await untrusted.pendingAll(state.root)).length > 0;
+}
+
+// the judge reads the diff of a commit and the inputs that are not approved; see src/md/features/taint.md
+// clean: the commit goes on, and "taint asks before commit" still asks; suspect or unsure: the human decides
+// no model, or an error, is unsure; the judge is a model, and gives no guarantee
+const JUDGE_DIFF_BYTES = 200 * 1024;
+const JUDGE_INPUT_BYTES = 20 * 1024;
+async function judgeTaintedCommit(state, step, env, command) {
+  const shown = "Commit '" + (step.message === undefined ? "" : step.message) + "'";
+  const entries = await untrusted.pendingAll(state.root);
+  const cutTo = (text, bytes) => (Buffer.byteLength(text, "utf8") > bytes ? Buffer.from(text, "utf8").subarray(0, bytes).toString("utf8") + "\n[cut]" : text);
+  let verdict;
+  try {
+    const diff = cutTo(redact(await commitDiff(state, step.files, env, command), state), JUDGE_DIFF_BYTES);
+    const inputs = [];
+    for (const { session, entry } of entries.slice(0, 5)) {
+      const stored = await untrusted.inputText(state.root, session, entry);
+      inputs.push({ source: entry.source, text: cutTo(redact(stored.slice(stored.indexOf("\n\n") + 2), state), JUDGE_INPUT_BYTES) });
+    }
+    const ask = judgeModel(state.judge.model || state.useModel, state.lendModel, state.secrets, state.subagentUrl);
+    verdict = await judgeChange({ ask, diff, inputs, signal: state.execution.signal });
+  } catch (err) {
+    verdict = { result: "unsure", reason: "the judge could not read the change: " + redact(err.message, state) };
+  }
+  auditStep(state, "judge", "commit '" + (step.message || "") + "'", verdict.result + (verdict.reason ? ": " + verdict.reason : ""));
+  if (verdict.result === "clean") {
+    await askUntrusted(state, "commit", shown, command);
+    return;
+  }
+  const sources = entries.slice(0, 5).map(({ entry }) => cutText(untrusted.printable(entry.source), 80)).join(", ") + (entries.length > 5 ? ", and " + (entries.length - 5) + " more" : "");
+  const count = entries.length === 1 ? "1 untrusted input is" : entries.length + " untrusted inputs are";
+  const reason = verdict.reason ? ": " + cutText(untrusted.printable(verdict.reason), 200) : "";
+  const question = redact(cutText(shown, 120) + "? The judge finds the change " + verdict.result + reason + ". " + count + " not approved: " + sources + ". Review them with: npx clank-talk taint", state);
+  const answer = await askState(state, question, ["yes, commit", "no"], null);
+  if (answer !== "yes, commit") {
+    throw new ScriptError("The human did not approve the commit: the judge found the change " + verdict.result + askReason(state) + ".", command);
+  }
+}
+
+// the change that a commit makes, as text for the judge: the diff of the tracked files, and each new file in full
+async function commitDiff(state, files, env, command) {
+  const tracked = new Set((await gitCheck(["ls-files", "--", ...files], state, env, command)).split("\n").filter((line) => line !== ""));
+  let text = tracked.size > 0 ? await gitCheck(["diff", "HEAD", "--", ...tracked], state, env, command) : "";
+  for (const path of files) {
+    if (tracked.has(path)) {
+      continue;
+    }
+    const now = await currentText(path, state);
+    if (typeof now === "string") {
+      text += "\nnew file " + path + "\n" + now.split("\n").map((line) => "+" + line).join("\n") + "\n";
+    }
+  }
+  return text;
+}
+
 // a form shows at most this many inputs; the human can run taint review again for the rest
 const REVIEW_INPUTS = 20;
 
@@ -4779,6 +4845,9 @@ function cut(text, width) {
 function auditLine(record) {
   const kind = record.from !== "script" ? "  " + record.kind.padEnd(6) : record.kind.padEnd(8);
   let text = (record.time + "  " + kind + " " + cut(oneLine(record.target), 40).padEnd(40) + "  " + oneLine(record.details)).trimEnd();
+  if (record.tainted !== undefined) {
+    text += "  tainted: " + cut(oneLine(record.tainted), 80);
+  }
   if (record.because !== undefined) {
     text += "  because: " + cut(oneLine(record.because), 80);
   }
@@ -4828,6 +4897,10 @@ async function rotateAudit(state, folder, now) {
     auditStep(state, "audit", ".talk/audit/", "deleted " + deleted + (deleted === 1 ? " file" : " files") + " older than " + state.auditKeepDays + (state.auditKeepDays === 1 ? " day" : " days"));
   }
   // the untrusted inputs go with the audit; see src/md/features/taint.md
+  const changes = await untrusted.pruneChanges(state.root, oldest);
+  if (changes > 0) {
+    auditStep(state, "audit", untrusted.CHANGES_FILE, "deleted " + changes + (changes === 1 ? " tainted change" : " tainted changes") + " older than " + state.auditKeepDays + (state.auditKeepDays === 1 ? " day" : " days"));
+  }
   const sessions = await untrusted.prune(state.root, oldest);
   if (sessions.length > 0) {
     auditStep(state, "audit", untrusted.STORE + "/", "deleted " + sessions.length + (sessions.length === 1 ? " session" : " sessions") + " older than " + state.auditKeepDays + (state.auditKeepDays === 1 ? " day" : " days") + ": " + sessions.join(", "));
@@ -5154,9 +5227,40 @@ function changeStep(kind, file, fields) {
 // details: what the change did, for the audit; changeDetails gives it for most kinds
 async function changeHooks(when, step, state, node, details) {
   if (when === "after") {
-    auditStep(state, step.kind, step.path, details !== undefined ? details : changeDetails(step, state));
+    const refs = await taintedRefs(state);
+    auditStep(state, step.kind, step.path, details !== undefined ? details : changeDetails(step, state), refs.length > 0 ? { tainted: refs.join(", ") } : {});
+    if (refs.length > 0) {
+      await recordTaintedChange(state, step, refs);
+    }
   }
   await runHooks(when, [step.kind, "change"], step, state, node);
+}
+
+// the inputs that are not approved now, as <session>/<n>; none when taint is off; see src/md/features/taint.md
+async function taintedRefs(state) {
+  if (state.taintMode === "off") {
+    return [];
+  }
+  return (await untrusted.pendingAll(state.root)).map(({ session, entry }) => session + "/" + entry.n);
+}
+
+// a change while inputs are not approved goes to the changes store, with the text before and after
+// a move is two changes: the old path goes away, and the new path is new
+// each change is recorded once; a failure is a warning, so the store never breaks a script
+async function recordTaintedChange(state, step, refs) {
+  const paths = step.kind === "move" ? [step.path, step.to] : [step.path];
+  for (const path of paths) {
+    const change = lastChange(state, path);
+    if (change === null || state.taintedChanges.has(change)) {
+      continue;
+    }
+    state.taintedChanges.add(change);
+    try {
+      await untrusted.recordChange(state.root, { time: untrusted.localTime(), session: state.session, script: state.auditScript, agent: state.agent, kind: step.kind, path, to: step.kind === "move" && path === step.path ? step.to : undefined, refs, before: change.before, after: change.after });
+    } catch (err) {
+      state.execution.warnings.push({ message: "Could not save the tainted change of " + path + ": " + err.message, line: 1, column: 1 });
+    }
+  }
 }
 
 // what a file change did, for the audit: "12 lines, new file", "lines 40-52 with 4 lines", "3 lines after line 120"
@@ -6069,9 +6173,53 @@ async function writeText(file, text, append, state, node) {
     // a file that had a BOM keeps it; reads do not show it
     after = BOM + after;
   }
+  await askNewHostsInWrite(state, file, before, after, node);
   await fs.writeFile(real, after, "utf8");
   state.seen.set(await fs.realpath(real), after);
   state.execution.changes.push({ path: file.path, before, after });
+}
+
+// "taint asks before new hosts in writes": while inputs are not approved, a write that adds a URL or a host name
+// that "allow fetch from" does not allow asks the human first; see src/md/features/taint.md
+// a heuristic: code that builds the host at run time (concatenation, base64) gets past it
+async function askNewHostsInWrite(state, file, before, after, node) {
+  if (state.taintMode === "off" || !state.taintAsks.includes("new hosts in writes")) {
+    return;
+  }
+  const old = new Set(hostsIn(before || ""));
+  const added = [...new Set(hostsIn(after))].filter((host) => !old.has(host) && !writeHostAllowed(host, state));
+  if (added.length === 0) {
+    return;
+  }
+  const shown = added.length > 3 ? added.slice(0, 3).join(", ") + " and " + (added.length - 3) + " more" : added.join(", ");
+  await askUntrusted(state, "new hosts in writes", file.path + " adds a call to " + shown + ". Write it", node);
+}
+
+// the endings of file names, which look like host names in quotes: 'config.json' is a file, not a host
+const FILE_ENDINGS = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "json", "py", "rb", "go", "rs", "java", "kt", "swift", "php", "pl", "lua", "sh", "md", "txt", "html", "htm", "css", "scss", "yml", "yaml", "toml", "lock", "ini", "cfg", "conf", "env", "xml", "csv", "log", "sql", "png", "jpg", "jpeg", "gif", "svg", "ico", "pdf", "zip", "gz", "tar", "map", "wasm", "talk", "bin", "exe", "dll", "so", "dylib"]);
+
+// the hosts in a text: from URLs (any scheme), and host names alone in quotes, such as 'api.example.com'
+export function hostsIn(text) {
+  const hosts = [];
+  for (const match of text.matchAll(/\b[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@'"`<>]*@)?(\[[0-9a-f:.]+\]|[^\s/:?#'"`<>()[\]{},;\\]+)/gi)) {
+    hosts.push(match[1].toLowerCase().replace(/\.+$/, ""));
+  }
+  for (const match of text.matchAll(/["'`]([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?["'`]/gi)) {
+    const host = match[1].toLowerCase();
+    const ending = host.slice(host.lastIndexOf(".") + 1);
+    if (/^[a-z]{2,}$/.test(ending) && !FILE_ENDINGS.has(ending)) {
+      hosts.push(host);
+    }
+  }
+  return hosts.filter((host) => host !== "");
+}
+
+// a host that a write can add with no question: in "allow fetch from" or "trust fetch from", or allowed in this session
+function writeHostAllowed(host, state) {
+  if (state.fetchHosts.has(host)) {
+    return true;
+  }
+  return state.allowedFetch.concat(state.trustedFetch).some((rule) => (rule === "*" ? !isPrivateHost(host) : isAllowedFetchHost(host, [ruleHost(rule)])));
 }
 
 // the checks before a script changes a file: one file, writes not denied, not protected, not hidden

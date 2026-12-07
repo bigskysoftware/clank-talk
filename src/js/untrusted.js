@@ -275,6 +275,74 @@ export async function prune(root, oldestDay) {
   return deleted;
 }
 
+// ----- tainted changes -----
+// Each file change of a script while inputs are not approved: one JSON line in .talk/tainted-changes.jsonl,
+//   { time, session, script, agent, kind, path, to, refs, before, after, cut }
+// refs are the inputs (<session>/<n>) that were not approved then. An approval later keeps the record: the input
+// has who approved it and when. "npx clank-talk taint changes" shows them. See src/md/features/taint.md
+export const CHANGES_FILE = ".talk/tainted-changes.jsonl";
+// a change keeps the text before and after up to this size; for a bigger text both are null, and cut is true
+const CHANGE_KEEP_BYTES = 256 * 1024;
+
+export async function recordChange(root, change) {
+  const big = (text) => text !== null && Buffer.byteLength(text, "utf8") > CHANGE_KEEP_BYTES;
+  const record = { ...change };
+  if (big(change.before) || big(change.after)) {
+    record.before = null;
+    record.after = null;
+    record.cut = true;
+  }
+  const file = nodePath.join(root, CHANGES_FILE);
+  await fs.mkdir(nodePath.dirname(file), { recursive: true });
+  await fs.appendFile(file, JSON.stringify(record) + "\n");
+  await wroteOwn(file);
+}
+
+// the tainted changes, oldest first; a line that is not a change is skipped
+export async function taintedChanges(root) {
+  let text;
+  try {
+    text = await fs.readFile(nodePath.join(root, CHANGES_FILE), "utf8");
+  } catch (err) {
+    return [];
+  }
+  const found = [];
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") {
+      continue;
+    }
+    try {
+      const change = JSON.parse(line);
+      if (change !== null && typeof change === "object" && typeof change.path === "string" && Array.isArray(change.refs)) {
+        found.push(change);
+      }
+    } catch (err) {
+      // not a change: skipped
+    }
+  }
+  return found;
+}
+
+// the "keep audit" rules for the changes: a change goes away after the kept days, when all its inputs are approved
+// (or gone); gives the number of changes that went away
+export async function pruneChanges(root, oldestDay) {
+  const changes = await taintedChanges(root);
+  if (changes.length === 0) {
+    return 0;
+  }
+  const waiting = new Set((await pendingAll(root)).map(({ session, entry }) => session + "/" + entry.n));
+  const kept = changes.filter((change) => String(change.time).slice(0, 10) >= oldestDay || change.refs.some((ref) => waiting.has(ref)));
+  if (kept.length === changes.length) {
+    return 0;
+  }
+  const file = nodePath.join(root, CHANGES_FILE);
+  const temporary = file + "." + process.pid + ".tmp";
+  await fs.writeFile(temporary, kept.map((change) => JSON.stringify(change) + "\n").join(""));
+  await fs.rename(temporary, file);
+  await wroteOwn(file);
+  return changes.length - kept.length;
+}
+
 // ----- a check around a run with no sandbox -----
 // Such a program runs as the user, so it can change .talk/. Before the run, ClankTalk keeps a hash of each file
 // in .talk/, a copy of the taint control files, and the last 1000 lines of the audit. After the run, it reports

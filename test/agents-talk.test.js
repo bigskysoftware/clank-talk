@@ -272,6 +272,7 @@ test('every AGENTS.talk-only line is refused in an imported file, with its own w
     'keep untrusted inputs up to 2 MB': 'keep untrusted inputs',
     'keep audit for 5 days': 'keep audit',
     'let the judge approve clean inputs': 'let the judge approve clean inputs',
+    'let the judge check tainted changes': 'let the judge check tainted changes',
     "allow fetch from 'example.com'": 'allow fetch from',
     "trust fetch from 'example.com'": 'trust fetch from',
     'allow changes to @/.github/': 'allow changes to',

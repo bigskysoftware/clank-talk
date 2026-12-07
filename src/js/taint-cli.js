@@ -9,6 +9,7 @@ import { projectFetchWarnings, projectJudge } from "./runtime.js";
 import { runTui } from "./taint-tui.js";
 import { openFile, writePage } from "./taint-page.js";
 import { viewText } from "./taint-view.js";
+import { changedFiles } from "./diff.js";
 
 export const USAGE = `Usage: clank-talk taint [command] [--root <dir>]
 
@@ -24,6 +25,8 @@ export const USAGE = `Usage: clank-talk taint [command] [--root <dir>]
   clank-talk taint add --session <name> --source <text>   text on stdin taints a session (for apps such as mr-klanky)
   clank-talk taint judge <ref> ...     the judge reads inputs, and gives clean, suspect or unsure
   clank-talk taint judge --all         the judge reads the inputs that it did not read and that are not approved
+  clank-talk taint changes             the files changed while inputs were not approved, with the diff and the inputs
+  clank-talk taint changes --json      the same as JSON, for a program such as a CI step
   clank-talk taint on | off            turn session taint on or off for this project
   clank-talk taint --tui               a full-screen review: read, mark and approve inputs (q to quit)
   clank-talk taint --json              the state and the inputs as JSON, for a program
@@ -88,6 +91,48 @@ async function findRef(root, ref) {
   }
   const entry = (await untrusted.inputs(root, session)).find((item) => item.n === n);
   return entry === undefined ? null : { session, entry };
+}
+
+// the tainted changes by file, in the order of the first change: { path, first, last, kinds, sessions, inputs, approved, changes }
+// each input has its status now: new, approved (with by and at), or gone (the store no longer has it)
+// the path and the sources are printable, because the agent chose them
+async function taintedFiles(root) {
+  const byRef = new Map((await allInputs(root)).map(({ session, entry }) => [session + "/" + entry.n, entry]));
+  const files = new Map();
+  for (const change of await untrusted.taintedChanges(root)) {
+    let file = files.get(change.path);
+    if (file === undefined) {
+      file = { path: untrusted.printable(change.path), first: String(change.time), last: String(change.time), kinds: [], sessions: [], refs: [], changes: [] };
+      files.set(change.path, file);
+    }
+    file.last = String(change.time);
+    for (const [list, value] of [[file.kinds, change.kind], [file.sessions, change.session], ...change.refs.map((ref) => [file.refs, ref])]) {
+      if (!list.includes(String(value))) {
+        list.push(String(value));
+      }
+    }
+    file.changes.push(change);
+  }
+  return [...files.values()].map(({ refs, ...file }) => {
+    const inputs = refs.map((ref) => {
+      const entry = byRef.get(ref);
+      if (entry === undefined) {
+        return { ref: untrusted.printable(ref), status: "gone" };
+      }
+      const source = untrusted.printable(entry.source);
+      return entry.approved ? { ref, status: "approved", by: entry.approvedBy || null, at: entry.approvedAt || null, source } : { ref, status: "new", source };
+    });
+    return { ...file, kinds: file.kinds.map((kind) => untrusted.printable(kind)), sessions: file.sessions.map((session) => untrusted.printable(session)), inputs, approved: inputs.every((input) => input.status !== "new") };
+  });
+}
+
+// the full diff of one file's tainted changes: the first text before against the last text after
+function fileDiff(changes) {
+  const path = untrusted.printable(changes[0].path);
+  if (changes.some((change) => change.cut)) {
+    return path + "  (a change was too big to keep: compare it with git)";
+  }
+  return untrusted.printable(changedFiles(changes.map((change) => ({ path, before: change.before, after: change.after })), { fileLines: Infinity, allLines: Infinity }), true);
 }
 
 // runs one taint command; out takes lines of text; gives the exit code
@@ -162,6 +207,43 @@ export async function taintCommand(args, root, out, options = {}) {
     const waiting = inputs.filter(({ entry }) => !entry.approved).length;
     out("");
     out(waiting + " not approved. Show one with: npx clank-talk taint show <ref>");
+    return 0;
+  }
+
+  // the files changed while inputs were not approved: one entry for each file, with the diff and the inputs
+  // an approval later keeps the entry, and shows who approved and when; see src/md/features/taint.md
+  if (command === "changes") {
+    const unknown = rest.find((arg) => arg !== "--json");
+    if (unknown !== undefined) {
+      out("Unknown option " + unknown + ".\n\n" + USAGE);
+      return 1;
+    }
+    const files = await taintedFiles(root);
+    if (rest.includes("--json")) {
+      out(JSON.stringify({ files: files.map(({ changes, ...file }) => ({ ...file, diff: fileDiff(changes) })) }));
+      return 0;
+    }
+    if (files.length === 0) {
+      out("No files changed while inputs were not approved.");
+      return 0;
+    }
+    out(files.length + (files.length === 1 ? " file" : " files") + " changed while inputs were not approved.");
+    for (const file of files) {
+      const diff = fileDiff(file.changes).split("\n");
+      out("");
+      out(diff[0]);
+      out("  changed: " + file.first + (file.last !== file.first ? " to " + file.last : "") + ", " + file.kinds.join(", ") + ", session " + file.sessions.join(", "));
+      for (const input of file.inputs) {
+        const status = input.status === "approved" ? "approved" + (input.by ? " by " + input.by : "") + (input.at ? " at " + untrusted.localTime(new Date(input.at)) : "") : input.status;
+        out("  input " + input.ref + ": " + status + (input.source ? ', "' + input.source + '"' : ""));
+      }
+      for (const line of diff.slice(1)) {
+        out(line);
+      }
+    }
+    const waiting = files.filter((file) => !file.approved).length;
+    out("");
+    out(waiting === 0 ? "All their inputs are approved." : waiting + (waiting === 1 ? " file has" : " files have") + " inputs that are not approved. Review them with: npx clank-talk taint");
     return 0;
   }
 

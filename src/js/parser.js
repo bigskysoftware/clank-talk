@@ -2817,7 +2817,7 @@ export function parse(source, options = {}) {
 
   // the actions that ask while untrusted inputs are not approved, after "taint asks"; see src/md/features/taint.md
   function parseTaintAsks(token) {
-    const example = "taint asks before push, secrets, commit, network runs, new hosts";
+    const example = "taint asks before push, secrets, commit, network runs, new hosts, new hosts in writes";
     if (!isWord("before")) {
       error("Expected 'before', as in: " + example);
       return null;
@@ -2833,11 +2833,19 @@ export function parse(source, options = {}) {
       if (isWord("push") || isWord("secrets") || isWord("commit")) {
         item = current().value;
         i++;
+      } else if (isWord("new") && tokens[i + 1] !== undefined && tokens[i + 1].value === "hosts" && tokens[i + 2] !== undefined && tokens[i + 2].value === "in" && tokens[i + 3] !== undefined && tokens[i + 3].value === "writes") {
+        // new hosts in writes: a write that adds a URL or a host name; see src/md/features/taint.md
+        item = "new hosts in writes";
+        i += 4;
       } else if ((isWord("network") && tokens[i + 1] !== undefined && tokens[i + 1].value === "runs") || (isWord("new") && tokens[i + 1] !== undefined && tokens[i + 1].value === "hosts")) {
         item = current().value + " " + tokens[i + 1].value;
         i += 2;
+        if (item === "new hosts" && isWord("in")) {
+          error("Expected 'new hosts in writes', as in: " + example);
+          return null;
+        }
       } else {
-        error("Expected push, secrets, commit, network runs, new hosts or nothing, as in: " + example);
+        error("Expected push, secrets, commit, network runs, new hosts, new hosts in writes or nothing, as in: " + example);
         return null;
       }
       if (asks.includes(item)) {
@@ -2867,7 +2875,18 @@ export function parse(source, options = {}) {
       return true;
     };
     if (token.value === "let") {
-      return words(["the", "judge", "approve", "clean", "inputs"], "let the judge approve clean inputs") ? { type: "judgeApproves", ...at } : null;
+      if (!words(["the", "judge"], "let the judge approve clean inputs")) {
+        return null;
+      }
+      // let the judge check tainted changes: the judge reads the diff before a commit; see src/md/features/taint.md
+      if (isWord("check")) {
+        return words(["check", "tainted", "changes"], "let the judge check tainted changes") ? { type: "judgeChecksChanges", ...at } : null;
+      }
+      if (!isWord("approve")) {
+        error("Expected 'approve clean inputs' or 'check tainted changes', as in: let the judge check tainted changes");
+        return null;
+      }
+      return words(["approve", "clean", "inputs"], "let the judge approve clean inputs") ? { type: "judgeApproves", ...at } : null;
     }
     if (isWord("untrusted")) {
       return words(["untrusted", "inputs", "automatically"], "judge untrusted inputs automatically") ? { type: "judgeAutomatically", ...at } : null;
@@ -3008,7 +3027,7 @@ export function parse(source, options = {}) {
       if (isWord("taint") && !options.policy) {
         const token = current();
         i++;
-        // taint asks before push, secrets, commit, network runs, new hosts | taint asks before nothing
+        // taint asks before push, secrets, commit, network runs, new hosts, new hosts in writes | taint asks before nothing
         if (isWord("asks")) {
           i++;
           const definition = parseTaintAsks(token);
