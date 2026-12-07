@@ -818,6 +818,8 @@ $ npx clank-talk taint changes --json   # the same, for a CI step
 
 When you approve the inputs later, the changes keep their marks, and show who approved each input and when.
 
+A program that a tool runs changes files itself, so its changes get no mark. Use `git diff` to see everything.
+
 #### LLM Judging
 
 If you do not want to read every input yourself you can use a _judge_ model can read them for you and say `clean`, `suspect` or `unsure`:

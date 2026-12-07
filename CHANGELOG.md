@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.5] - 2026-12-07
 
 * Added a `tainted` mark in the audit for each file change while inputs are not approved, and `npx clank-talk taint changes` to see those changes with the diff and the inputs
 * Added `taint asks before new hosts in writes`: a write that adds a URL or a host name not in `allow fetch from` asks the human (a heuristic)

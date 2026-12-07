@@ -6183,7 +6183,7 @@ async function writeText(file, text, append, state, node) {
 // that "allow fetch from" does not allow asks the human first; see src/md/features/taint.md
 // a heuristic: code that builds the host at run time (concatenation, base64) gets past it
 async function askNewHostsInWrite(state, file, before, after, node) {
-  if (state.taintMode === "off" || !state.taintAsks.includes("new hosts in writes")) {
+  if (state.taintMode === "off" || !state.taintAsks.includes("new hosts in writes") || (await untrusted.pendingAll(state.root)).length === 0) {
     return;
   }
   const old = new Set(hostsIn(before || ""));
@@ -6201,7 +6201,8 @@ const FILE_ENDINGS = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "json", "p
 // the hosts in a text: from URLs (any scheme), and host names alone in quotes, such as 'api.example.com'
 export function hostsIn(text) {
   const hosts = [];
-  for (const match of text.matchAll(/\b[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@'"`<>]*@)?(\[[0-9a-f:.]+\]|[^\s/:?#'"`<>()[\]{},;\\]+)/gi)) {
+  // the scheme is at most 32 characters, so a long text such as a.a.a.a... takes linear time, not quadratic
+  for (const match of text.matchAll(/\b[a-z][a-z0-9+.-]{0,31}:\/\/(?:[^\s/@'"`<>]*@)?(\[[0-9a-f:.]+\]|[^\s/:?#'"`<>()[\]{},;\\]+)/gi)) {
     hosts.push(match[1].toLowerCase().replace(/\.+$/, ""));
   }
   for (const match of text.matchAll(/["'`]([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?["'`]/gi)) {
