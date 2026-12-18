@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.6] - 2026-12-18
 
 * `today` and `now`: the local date and time
 * A `|` text block can start on the line of its command, with a warning
