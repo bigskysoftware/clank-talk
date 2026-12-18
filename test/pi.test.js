@@ -98,7 +98,9 @@ test("ask goes to a pi dialog, and with no UI the answer is null", async () => {
   assert.equal((await call("ask 'Is this a test?' with 'yes' or 'no'\nprint it", ctx)).content[0].text, "yes");
   assert.equal((await call("ask 'Which color?'\nprint it", ctx)).content[0].text, "blue");
   assert.deepEqual(asked, [["Is this a test?", ["yes", "no"]], ["Which color?"]]);
-  assert.equal((await call("ask 'Is this a test?' with 'yes' or 'no'\nprint it")).content[0].text, "null");
+  // no UI: no human, so the agent sees why the answer is null (SAIS 2026-12-18, item 4)
+  const noUI = (await call("ask 'Is this a test?' with 'yes' or 'no'\nprint it")).content[0].text;
+  assert.ok(noUI.startsWith("null\n") && noUI.includes("No human is available, so nobody answered this question: 'Is this a test?'."), noUI);
   ui.select = async () => undefined;
   assert.equal((await call("ask 'Is this a test?' with 'yes' or 'no'\nprint it", ctx)).content[0].text, "null");
   // a choice shows all of its text, and the answer is the part before ': '

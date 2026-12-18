@@ -277,7 +277,11 @@ export function tokenize(source) {
     // text block: lines that start with |; see src/md/features/language.md
     // spaces before the | are ignored, and one space after it is dropped; the rest of the line is the text,
     // exactly as typed; the lines join with line breaks, and the block ends at a line that does not start with |
-    if (c === "|" && atLineStart(source, i)) {
+    // a | after a command on the same line (write | hello) also starts a block; the parser warns
+    // only after a word on the line, such as write or with: print 1 | 2 stays an error
+    const before = tokens[tokens.length - 1];
+    if (c === "|" && (atLineStart(source, i) || (before !== undefined && before.type === "word" && before.line === line))) {
+      const sameLine = !atLineStart(source, i);
       const lines = [];
       while (true) {
         advance();
@@ -305,6 +309,9 @@ export function tokenize(source) {
       push("string", lines.join("\n"), startLine, startColumn);
       // replace uses a text block for one code edit, so it must match one place
       tokens[tokens.length - 1].block = true;
+      if (sameLine) {
+        tokens[tokens.length - 1].sameLine = before.value;
+      }
       continue;
     }
 
@@ -375,9 +382,11 @@ export function tokenize(source) {
       }
       let value = "";
       let closed = false;
+      let closedAt = null;
       while (i < source.length) {
         // in a run of quotes, the last ones close the string, so the text can end with a quote
         if (source.startsWith(fence, i)) {
+          closedAt = { line, column };
           let run = 0;
           while (source[i + run] === '"') {
             run++;
@@ -404,6 +413,8 @@ export function tokenize(source) {
         value = value.slice(1);
       }
       push("string", value, startLine, startColumn);
+      // the parser names a raw string that closed on its own line when the text held """; see parse()
+      tokens[tokens.length - 1].rawClose = closedAt;
       continue;
     }
 

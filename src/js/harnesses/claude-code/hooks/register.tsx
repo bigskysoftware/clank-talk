@@ -67,51 +67,18 @@ export const register: Register = on => {
       await recordCall($, root, e.tool, e, ran, WEB_TOOLS.includes(e.tool) || toolAllowed(e.tool, harness.untrusted ?? []))
       return ran
     }
-    return { deny: 'ClankTalk is on in this project, so ' + e.tool + ' is blocked. Do the work in a ClankTalk script with the clank_talk tool. To allow the tool, the human can add a line to AGENTS.talk: allow harness tools ' + e.tool }
+    const failed = harness.errors.find(error => error.startsWith(HARNESS_FAILED))
+    return { deny: 'ClankTalk is on in this project, so ' + e.tool + ' is blocked. Do the work in a ClankTalk script with the clank_talk tool. To allow the tool, the human can add a line to AGENTS.talk: allow harness tools ' + e.tool + (failed ? '. Also, ClankTalk ' + failed : '') }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'clank-talk: the ClankTalk guard failed, so ' + e.tool + ' is blocked' }))
 
   // /clank-talk on | off, or a report with no argument
   on('command.run', { command: 'clank-talk' }, async ($, e) => {
-    const root = await $.session.root()
-    cached = null
-    const harness = await projectHarness($, root)
-    const arg = e.args.trim()
-    if (arg === 'on' || arg === 'off') {
-      // only the person's own Enter changes it; never the model or another plugin
-      if (e.origin.kind !== 'composer') {
-        return { text: 'Only the person at the terminal can turn ClankTalk on or off.' }
-      }
-      if (arg === 'off' && harness.required) {
-        return { text: 'AGENTS.talk has require clank-talk, so ClankTalk stays on. To turn it off, remove that line.' }
-      }
-      switched = arg
-      void showStatus($)
-      return { text: 'ClankTalk is ' + arg + ' for this session.' + (arg === 'on' ? ' Other tools are blocked; /clank-talk shows which.' : '') }
+    try {
+      return await clankTalkCommand($, e)
+    } catch (err) {
+      // always an answer, so the human sees what failed
+      return { text: 'clank-talk: ' + String(err).slice(0, 300) }
     }
-    if (arg !== '') {
-      return { text: 'Usage: /clank-talk [on | off]' }
-    }
-    const state = await mode($, root, harness)
-    const names = (await $.tool.list()).map(tool => tool.name)
-    const allowed = names.filter(name => CLANK_TALK_TOOL.test(name) || BUILT_IN.includes(name) || toolAllowed(name, harness.allowed))
-    const blocked = names.filter(name => !allowed.includes(name))
-    const lines = [
-      'ClankTalk: ' + (state.on ? 'on' : 'off') + ' (' + state.why + ')',
-      'allowed: ' + (allowed.length === 0 ? 'none' : grouped(allowed)),
-      (state.on ? 'blocked: ' : 'blocked when on: ') + (blocked.length === 0 ? 'none' : grouped(blocked) + ' (' + blocked.length + ' in all)'),
-    ]
-    const launched = harness.launchAllowed ?? []
-    const fromAgents = harness.allowed.filter(name => !launched.includes(name))
-    if (fromAgents.length > 0) {
-      lines.push('AGENTS.talk allows: ' + fromAgents.join(', '))
-    }
-    if (launched.length > 0) {
-      lines.push('CLANK_TALK_ALLOW allows: ' + launched.join(', '))
-    }
-    for (const error of harness.errors) {
-      lines.push('AGENTS.talk error: ' + error)
-    }
-    return { text: lines.join('\n') }
   })
 
   on('command.run', { command: 'taint' }, async ($, e) => {
@@ -363,27 +330,87 @@ async function recordCall($: EngineInterface, root: string, tool: string, input:
     $.ui.log('clank-talk: could not record ' + tool + ': ' + String(err).slice(0, 200))
   }
 }
+// /clank-talk on | off, or a report with no argument
+async function clankTalkCommand($: EngineInterface, e: { args: string; origin: { kind: string } }): Promise<{ text: string }> {
+  const root = await $.session.root()
+  cached = null
+  const arg = e.args.trim()
+  const harness = await projectHarness($, root)
+  if (arg === 'on' || arg === 'off') {
+    // only the person's own Enter changes it; never the model or another plugin
+    if (e.origin.kind !== 'composer') {
+      return { text: 'Only the person at the terminal can turn ClankTalk on or off.' }
+    }
+    if (arg === 'off' && harness.required) {
+      return { text: 'AGENTS.talk has require clank-talk, so ClankTalk stays on. To turn it off, remove that line.' }
+    }
+    switched = arg
+    void showStatus($)
+    // a failed settings read does not stop off, but the human must know that require clank-talk was not checked
+    const failed = harness.errors.find(error => error.startsWith(HARNESS_FAILED))
+    if (arg === 'off' && failed) {
+      return { text: 'ClankTalk is off for this session. ClankTalk ' + failed + ', so it could not check AGENTS.talk for require clank-talk.' }
+    }
+    return { text: 'ClankTalk is ' + arg + ' for this session.' + (arg === 'on' ? ' Other tools are blocked; /clank-talk shows which.' : '') }
+  }
+  if (arg !== '') {
+    return { text: 'Usage: /clank-talk [on | off]' }
+  }
+  const state = await mode($, root, harness)
+  const names = (await $.tool.list()).map(tool => tool.name)
+  const allowed = names.filter(name => CLANK_TALK_TOOL.test(name) || BUILT_IN.includes(name) || toolAllowed(name, harness.allowed))
+  const blocked = names.filter(name => !allowed.includes(name))
+  const lines = [
+    'ClankTalk: ' + (state.on ? 'on' : 'off') + ' (' + state.why + ')',
+    'allowed: ' + (allowed.length === 0 ? 'none' : grouped(allowed)),
+    (state.on ? 'blocked: ' : 'blocked when on: ') + (blocked.length === 0 ? 'none' : grouped(blocked) + ' (' + blocked.length + ' in all)'),
+  ]
+  const launched = harness.launchAllowed ?? []
+  const fromAgents = harness.allowed.filter(name => !launched.includes(name))
+  if (fromAgents.length > 0) {
+    lines.push('AGENTS.talk allows: ' + fromAgents.join(', '))
+  }
+  if (launched.length > 0) {
+    lines.push('CLANK_TALK_ALLOW allows: ' + launched.join(', '))
+  }
+  for (const error of harness.errors) {
+    lines.push('AGENTS.talk error: ' + error)
+  }
+  return { text: lines.join('\n') }
+}
+
 // the project's settings, read again when AGENTS.talk changes
 let cached: { root: string; stamp: number; harness: Harness } | null = null
 
 // require clank-talk and allow harness tools, from AGENTS.talk, through the command line
+// with no AGENTS.talk, and ClankTalk not turned on, it is off: nothing to read, so a failure cannot block (SAIS, 2026-12-18)
 // if it cannot be read, a project with an AGENTS.talk stays on with no extra tools: the guard fails closed
 async function projectHarness($: EngineInterface, root: string): Promise<Harness> {
   const file = root + '/AGENTS.talk'
   const stamp = (await $.fs.exists(file)) ? (await $.fs.stat(file)).mtimeMs : 0
+  if (stamp === 0 && switched !== 'on' && (await $.env.get('CLANK_TALK')) !== 'on') {
+    return { agentsTalk: false, required: false, allowed: [], untrusted: [], errors: [] }
+  }
   if (cached !== null && cached.root === root && cached.stamp === stamp) {
     return cached.harness
   }
-  const ran = await $.process.run([...(await command($, root)), 'harness', '--json'], { cwd: root })
-  let harness: Harness
+  let output = ''
   try {
-    harness = JSON.parse(ran.stdout) as Harness
-  } catch {
-    harness = { agentsTalk: stamp !== 0, required: false, allowed: [], untrusted: [], errors: ['clank-talk harness failed: ' + (ran.stderr || ran.stdout).trim().slice(0, 200)] }
+    const ran = await $.process.run([...(await command($, root)), 'harness', '--json'], { cwd: root })
+    output = ran.stderr || ran.stdout
+    const harness = JSON.parse(ran.stdout) as Harness
+    cached = { root, stamp, harness }
+    return harness
+  } catch (err) {
+    // not cached, so the next call tries again
+    const why = output.trim() !== '' ? output.trim() : String(err)
+    const failed = HARNESS_FAILED + why.slice(0, 300)
+    $.ui.log('clank-talk: ' + failed)
+    return { agentsTalk: stamp !== 0, required: false, allowed: [], untrusted: [], errors: [failed] }
   }
-  cached = { root, stamp, harness }
-  return harness
 }
+
+const HARNESS_FAILED = 'could not read the ClankTalk settings: '
 
 // /clank-talk on or off, for this session only: nothing is kept
 let switched: 'on' | 'off' | null = null

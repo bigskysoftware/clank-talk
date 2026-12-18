@@ -383,6 +383,15 @@ export const HELP = [
     examples: ["print lines 1001 to 1500 of the previous output", "set failures to find 'not ok' in the previous output"],
   },
   {
+    name: "today", kind: "expression",
+    syntax: "today | now",
+    description: [
+      "The local date as text, such as '2026-12-18', and the local time with its offset, such as '2026-12-18T14:05:00-07:00'.",
+      "The audit records the value that the script got. A variable named today or now hides them.",
+    ],
+    examples: ["print today", "write 'Checked at ' + now to @/status.txt"],
+  },
+  {
     name: "taint", kind: "command", where: "AGENTS.talk",
     syntax: "taint on | taint off | taint required | taint asks before <push, secrets, commit, network runs, new hosts, new hosts in writes | nothing> | keep untrusted inputs up to <n> MB | let the judge approve clean inputs | let the judge check tainted changes | judge untrusted inputs automatically | judge with prompt '<text>' | trust fetch from <host or URL>, ...",
     description: [
@@ -1008,7 +1017,7 @@ const GROUPS = [
 // the areas of the reference page, in order; each entry of HELP is in one area
 // key: the word for help <area>; see src/md/features/discoverability.md
 export const AREAS = [
-  { title: "Basics", key: "basics", intro: "Output, variables, the result, and help.", names: ["help", "check", "print", "set", "add", "increment", "decrement", "it", "the", "of", "then", "previous"] },
+  { title: "Basics", key: "basics", intro: "Output, variables, the result, and help.", names: ["help", "check", "print", "set", "add", "increment", "decrement", "it", "the", "of", "then", "previous", "today"] },
   { title: "Values and Text", key: "text", intro: "Values, text, paths, lists and checks.", names: ["values", "strings", "paths", "operators", "contains", "as", "lines", "first", "last", "sorted", "pattern"] },
   { title: "Control Flow", key: "control flow", intro: "Conditions, loops, waits, time limits and errors.", names: ["if", "for", "repeat", "break", "continue", "wait", "within", "on error", "stop"] },
   { title: "Files", key: "files", intro: "Read, find, change, move and delete files. Undo takes changes back.", names: ["list", "read", "find", "write", "append", "replace", "in", "put", "remove", "move", "delete", "undo"] },

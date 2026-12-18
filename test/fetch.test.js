@@ -108,7 +108,7 @@ test("a new public host asks the human: yes once, or yes for the session", async
     return "no";
   };
   assert.match((await errors("fetch 'https://example.invalid/'", { ask: no, fetchHosts }))[0], /^The human did not approve a fetch from example.invalid\./);
-  assert.match((await errors("fetch 'https://example.invalid/'"))[0], /there is no way to ask them here/);
+  assert.match((await errors("fetch 'https://example.invalid/'"))[0], /no human is available, so nobody answered/);
   const answer = (text) => async (request) => {
     asked.push(request.question + " " + request.choices.join(" / "));
     return text;

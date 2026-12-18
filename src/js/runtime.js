@@ -285,15 +285,16 @@ async function execute(source, options, execution) {
   agents.hooks = [...policy.hooks, ...agents.hooks];
 
   const toolNames = Object.keys(tools).concat(Object.keys(agents.definitions));
-  const { script, errors } = parse(source, { tools: toolNames });
+  const { script, errors, warnings } = parse(source, { tools: toolNames });
   if (errors.length > 0) {
     return finish(execution, "failed", errors);
   }
+  execution.warnings.push(...warnings);
   // in a host session, the first line '# ...' is the script's purpose in the audit header; see src/md/features/audit.md
   if (options.audit && !source.startsWith("#") && !options.audit.warnedPurpose) {
     // once in each session, so it does not repeat on every result
     options.audit.warnedPurpose = true;
-    execution.warnings.push({ message: "Start the script with a # line that says what it is for, in a few words. The human reads it in the audit.", line: 1, column: 1 });
+    execution.warnings.push({ message: "Start the script with a # line that says what it is for, in a few words. The human reads it in the audit. The script ran.", line: 1, column: 1 });
   }
 
   const state = {
@@ -2213,6 +2214,12 @@ async function evaluate(node, state) {
     // a $ global that is not set yet is null, so "if $last is null" works on the first run
     if (node.name.startsWith("$")) {
       return null;
+    }
+    // today and now: the local clock, trusted; a variable of that name hides them (SAIS eval, 2026-12-18)
+    if (node.name === "today" || node.name === "now") {
+      const value = clockText(node.name, new Date());
+      auditStep(state, "clock", node.name, value);
+      return value;
     }
     throw new ScriptError(unknownVariable(node.name, scope, node.pathHint), node);
   }
@@ -4357,6 +4364,21 @@ function ipv6Groups(ip) {
   return [...left, ...middle, ...right].map((group) => parseInt(group, 16));
 }
 
+// ----- clock -----
+
+// today: '2026-12-18'; now: '2026-12-18T14:05:00-07:00', the local time with its offset
+export function clockText(name, date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const day = date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+  if (name === "today") {
+    return day;
+  }
+  const offset = -date.getTimezoneOffset();
+  const sign = offset < 0 ? "-" : "+";
+  const zone = sign + pad(Math.floor(Math.abs(offset) / 60)) + ":" + pad(Math.abs(offset) % 60);
+  return day + "T" + pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds()) + zone;
+}
+
 // ----- ask -----
 
 // ask the human; only the host can reach them, through options.ask
@@ -4378,6 +4400,10 @@ async function askHuman(command, state) {
   }
   const answer = await askState(state, question, choices, limit, null, command.many);
   if (answer === null) {
+    // the value stays null, so a script cannot take it for a real answer; the message tells the model why (SAIS eval, 2026-12-18)
+    if (state.askNoHuman) {
+      state.execution.warnings.push({ message: "No human is available, so nobody answered this question: '" + cutText(question, 200) + "'.", line: command.line, column: command.column });
+    }
     return null;
   }
   return command.many ? answer.map(choiceValue) : choiceValue(answer);
@@ -4708,8 +4734,8 @@ async function taintReview(command, state) {
 
 // why an approval did not come: no way to ask, or no answer in time; empty for a plain "no"
 function askReason(state) {
-  if (state.ask === null) {
-    return ": there is no way to ask them here";
+  if (state.ask === null || state.askNoHuman) {
+    return ": no human is available, so nobody answered";
   }
   if (state.askTimedOut) {
     return ": nobody answered in time";
@@ -4727,7 +4753,10 @@ function askReason(state) {
 async function askState(state, question, choices, limit, fields = null, many = false) {
   state.askTimedOut = false;
   state.askNoForm = false;
+  state.askNoHuman = false;
   if (state.ask === null) {
+    state.askNoHuman = true;
+    auditStep(state, "ask", question, "no human is available");
     return null;
   }
   if (limit === null) {
@@ -4761,8 +4790,9 @@ async function askState(state, question, choices, limit, fields = null, many = f
       answer = await Promise.race([asking, timeout]);
     }
   } catch (err) {
-    // a host that fails to ask gives no answer
+    // a host that fails to ask gives no answer: no human can answer there
     answer = null;
+    state.askNoHuman = true;
   } finally {
     clearTimeout(timer);
     state.execution.signal?.removeEventListener("abort", stopAsk);

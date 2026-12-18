@@ -44,6 +44,41 @@ export const GIT_OPERATIONS = ["status", "diff", "log", "show", "branches", "bra
  * @returns {{ script: Object, errors: ParseError[] }}
  */
 export function parse(source, options = {}) {
+  const result = parseSource(source, options);
+  return { ...result, ...blockHints(tokenize(source), result.errors, source) };
+}
+
+// the warning for a | block on the line of its command, and two hints for errors that came from a block or a raw string;
+// see src/md/features/language.md (SAIS eval, 2026-12-18)
+function blockHints(tokens, errors, source) {
+  const warnings = [];
+  if (errors.length === 0) {
+    for (const token of tokens.filter((t) => t.sameLine !== undefined)) {
+      warnings.push({ message: "Put the | block on the line after " + (token.sameLine ? "'" + token.sameLine + "'" : "its command") + ". The script ran.", line: token.line, column: token.column });
+    }
+    return { errors, warnings };
+  }
+  // a raw string that closed on its own line, with """ later, and every error after it: the text held """
+  const after = (error, token) => error.line > token.line || (error.line === token.line && error.column > token.column);
+  const raw = tokens.find((t) => t.rawClose && t.rawClose.line === t.line && source.slice(t.end).includes('"""') && errors.every((error) => after(error, t)));
+  if (raw !== undefined) {
+    const message = "This raw string ended at line " + raw.rawClose.line + ", column " + raw.rawClose.column + ', because the text holds """. For code, use a | text block (write, then lines that start with |, then to @/file on its own line), or open with 4 quotes';
+    return { errors: [{ message, line: raw.line, column: raw.column }], warnings };
+  }
+  // "Expected 'to'" after a block whose last line ends with "to <path>": the target went into the block
+  const fixed = errors.map((error) => {
+    if (!error.message.startsWith("Expected 'to'")) {
+      return error;
+    }
+    const block = tokens.filter((t) => t.block && !after(t, error)).pop();
+    const last = block === undefined ? "" : block.value.split("\n").pop();
+    const target = /(?:^|\s)(to\s+(?:@\/|\.{0,2}\/)\S*)\s*$/.exec(last);
+    return target === null ? error : { ...error, message: error.message + ". Put '" + target[1] + "' on its own line after the block, without |" };
+  });
+  return { errors: fixed, warnings };
+}
+
+function parseSource(source, options) {
   const tools = options.tools || [];
   const errors = [];
 
@@ -735,7 +770,14 @@ export function parse(source, options = {}) {
     // a command word on the same line is likely a name; on a new line it starts the next command
     const before = tokens[i - 1];
     if (token !== undefined && token.type === "word" && Object.hasOwn(COMMANDS, token.value) && before !== undefined && before.line === token.line) {
-      error("Expected a value, found the command word '" + token.value + "'. If it is a name, write 'the " + token.value + "'");
+      // more on the line: a command such as "print git status", so 'the git' would be wrong
+      const next = tokens[i + 1];
+      if (next !== undefined && next.line === token.line && !(next.type === "word" && ["then", "else", "end"].includes(next.value))) {
+        const shown = token.value + (next.type === "word" ? " " + next.value : " ...");
+        error("'" + shown + "' is a command, not a value. Run it on its own line, then use 'it': " + shown + " / print it");
+      } else {
+        error("Expected a value, found the command word '" + token.value + "'. If it is a name, write 'the " + token.value + "'");
+      }
       return null;
     }
     if (token === undefined || isCommandStart()) {
@@ -1358,11 +1400,10 @@ export function parse(source, options = {}) {
     let all = false;
     if (isWord("all")) {
       i++;
-      if (!isWord("of")) {
-        error("Expected 'of', as in: list all of @/notes/");
-        return null;
+      // 'of' is optional: list all @/ reads as well (SAIS eval, 2026-12-18)
+      if (isWord("of")) {
+        i++;
       }
-      i++;
       all = true;
     }
     const folder = parseAccess();

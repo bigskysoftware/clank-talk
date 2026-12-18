@@ -310,7 +310,10 @@ test('ask: decline is null, and a client with no elicitation is never asked', as
   await handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities: {} } }, session);
   const sent = [];
   session.send = (message) => sent.push(message);
-  assert.equal((await call("ask 'Name?'\nprint it")).result.content[0].text, 'null');
+  // no elicitation: no human, so the agent sees why the answer is null (SAIS 2026-12-18, item 4)
+  const text = (await call("ask 'Name?'\nprint it")).result.content[0].text;
+  assert.ok(text.startsWith('null'), text);
+  assert.ok(text.includes("No human is available, so nobody answered this question: 'Name?'."), text);
   assert.deepEqual(sent, []);
 });
 

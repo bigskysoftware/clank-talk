@@ -109,7 +109,7 @@ test("in an untrusted session, a run with no sandbox asks, and the three answers
   assert.equal(no.asked[0].question, "Run echo hi with no sandbox? 1 untrusted input is not approved: tool issue (1). Review them with: npx clank-talk taint");
   assert.deepEqual(no.asked[0].choices, ["approve and untaint", "yes, this time only", "no"]);
   // with no way to ask, the answer is no
-  assert.match((await run("say 'hi'", { root })).errors[0].message, /there is no way to ask them here\.$/);
+  assert.match((await run("say 'hi'", { root })).errors[0].message, /no human is available, so nobody answered\.$/);
   // yes, this time only: it runs, and the session stays untrusted
   const once = answers("yes, this time only");
   assert.deepEqual((await run("say 'hi'", { root, ask: once.ask })).errors, []);

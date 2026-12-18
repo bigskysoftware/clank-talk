@@ -88,7 +88,7 @@ Approved:
 
 - `the` is optional before any expression. It changes nothing. Agents are encouraged to use it where it makes code clearer.
 - Approved: after `the`, a word is always a value, even a command word. Thus `the write's path` works in a hook, and `set the write to ...` sets a variable named `write`. Without `the`, a command word at the start of a value is an error. To refer to a command by name, write `the <command>`. Approved (built): a tool name after `the` is a value too, so a hook for a tool reads `the deploy's args`.
-- Approved (built): the error for a command word as a name names the fix. `set stop to 5` gives: `'stop' is a command word, so it cannot be a name. Use another name, such as 'my_stop', or write 'the stop'`. A command word in a value gives: `Expected a value, found the command word 'stop'. If it is a name, write 'the stop'`. The grammar does not change.
+- Approved (built): the error for a command word as a name names the fix. `set stop to 5` gives: `'stop' is a command word, so it cannot be a name. Use another name, such as 'my_stop', or write 'the stop'`. A command word in a value gives: `Expected a value, found the command word 'stop'. If it is a name, write 'the stop'`. With more on the line, it is a command: `print git status` gives `'git status' is a command, not a value. Run it on its own line, then use 'it': git status / print it` (SAIS eval, 2026-12-18: the old hint led to `print the git status`). The grammar does not change.
 - Approved (built): `end`, `then` and `else` are block words, and cannot be names, also after `the`. `set end to 1` gives one error: `'end' is a block word, so it cannot be a name. Use another name, such as 'last'`.
 - `it` and `result` are special words. A command sets them. `the result` and `result` are the same.
 - Lists `[1, 2]` and objects `{name: 'x'}`, as in JavaScript.
@@ -202,3 +202,15 @@ in ./src/app.js
 
 - Error model: TODO
 - Data types: TODO
+
+### SAIS eval fixes (2026-12-18)
+
+Source: the SAIS '27 eval runs of 0.1.5 (tmp/SAIS_FIXES_2026-12-18.md). The author decided items 2, 4, 5 and 7 on 2026-12-18.
+
+- Approved (built): a `|` block can start on the line of its command, after a word: `write | hello`, `with | x`. After a value (`print 1 | 2`), `|` stays an error. The rest of the line is the first line of the text; next lines that start with `|` go on. The script runs, with a warning: `Put the | block on the line after 'write'. The script ran.` Docs and help show only the next-line form.
+- Approved (built): `Expected 'to'` after a block whose last line ends with `to <path>` adds: `Put 'to @/b.txt' on its own line after the block, without |.` This also names the trap `write | hello to @/b.txt`.
+- Approved (built): a raw string that closes on its own line, with `"""` later in the script and every error after it, gives one error: `This raw string ended at line 2, column 11, because the text holds """. For code, use a | text block ..., or open with 4 quotes`.
+- Approved (built): `ask` with no human (no host ask, or a host that fails to ask) gives `null`, as before, and a warning that the model sees: `No human is available, so nobody answered this question: '<question>'.` Why not a text value: a script cannot tell it from a real answer. Why not an error: it stops the script. Taint questions still fail, with the reason `no human is available, so nobody answered`.
+- Approved (built): `list all @/` works as `list all of @/`. (The handoff named `list @/`, which already worked: the eval errors came from `list all @/`.)
+- Approved (built): the `#` line warning ends with `The script ran.`, so the agent does not run it again.
+- Approved (built): `today` (`'2026-12-18'`) and `now` (`'2026-12-18T14:05:00-07:00'`), the local clock. Trusted. The audit records the value (kind `clock`). No policy switch. A variable named `today` or `now` hides them, so old scripts work.

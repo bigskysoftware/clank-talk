@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+* `today` and `now`: the local date and time
+* A `|` text block can start on the line of its command, with a warning
+* Better errors: a command used as a value, `to <file>` inside a block, a raw string that holds `"""`
+* `ask` with no human tells the agent why the answer is null
+* `list all <folder>` works with no `of`
+* Claude Code plugin: a failed settings read no longer blocks tools where ClankTalk is off, and `/clank-talk` always answers
+
 ## [0.1.5] - 2026-12-07
 
 * Added a `tainted` mark in the audit for each file change while inputs are not approved, and `npx clank-talk taint changes` to see those changes with the diff and the inputs
