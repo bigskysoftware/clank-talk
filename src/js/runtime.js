@@ -1895,8 +1895,14 @@ async function runCommand(command, state) {
       return null;
     }
     const isAssignable = command.target.type === "variable" || command.target.type === "property" || command.target.type === "index";
-    if (typeof target === "string" && isAssignable) {
-      const { text, replacements } = await replaceIn(target, old, replacement, state, command);
+    // a line of text (from lines of) is its text; a line from a file (from find) is not, because a script
+    // could take the edit for an edit of the file
+    if (target instanceof Line && target.file !== null && isAssignable) {
+      throw new ScriptError("This line comes from the file @/" + target.file.path + ". To change the file, replace in the file; to change only the text, set a variable to the text first", command);
+    }
+    const source = target instanceof Line ? target.text : target;
+    if (typeof source === "string" && isAssignable) {
+      const { text, replacements } = await replaceIn(source, old, replacement, state, command);
       if (once) {
         checkOnce(replacements, "the variable", command);
       }

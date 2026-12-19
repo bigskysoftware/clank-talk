@@ -122,6 +122,19 @@ test("replace in a variable changes the variable", async () => {
   assert.deepEqual(result.output, ["a+b+c", "2"]);
 });
 
+test("replace in a line of text changes the variable", async () => {
+  const first = await ok("set lines to lines of '- Alice\\n- Bob'\nset l to first of lines\nreplace '- ' with '' in l\nprint l");
+  assert.deepEqual(first.output, ["Alice"]);
+  const loop = await ok("for line in lines of '- Alice\\n- Bob'\n  replace '- ' with '' in line\n  print line\nend");
+  assert.deepEqual(loop.output, ["Alice", "Bob"]);
+});
+
+test("replace in a line from a file says how to change the file", async () => {
+  assert.deepEqual(await errors("set hit to first of find 'var y' in ./a.txt\nreplace 'y' with 'z' in hit"),
+    ["This line comes from the file @/a.txt. To change the file, replace in the file; to change only the text, set a variable to the text first"]);
+  assert.equal(await readProject("a.txt"), "var x\nvar y\n");
+});
+
 test("replace needs a file or a variable with text", async () => {
   assert.deepEqual(await errors("replace 'a' with 'b' in 5"), ["Expected a file, or a variable with text, found 5"]);
 });
