@@ -45,7 +45,47 @@ export const GIT_OPERATIONS = ["status", "diff", "log", "show", "branches", "bra
  */
 export function parse(source, options = {}) {
   const result = parseSource(source, options);
-  return { ...result, ...blockHints(tokenize(source), result.errors, source) };
+  const tokens = tokenize(source);
+  const moved = blockTargets(source, tokens, result.errors);
+  if (moved !== null) {
+    const again = parseSource(moved.source, options);
+    const hints = blockHints(tokenize(moved.source), again.errors, moved.source);
+    return { ...again, errors: hints.errors, warnings: again.errors.length === 0 ? [...moved.warnings, ...hints.warnings] : hints.warnings };
+  }
+  return { ...result, ...blockHints(tokens, result.errors, source) };
+}
+
+// "Expected 'to'" after a block whose last line is only "to <target>": that line is the target, not text,
+// so it moves out of the block, and the script runs with a warning; see src/md/features/language.md (2026-12-19)
+function blockTargets(source, tokens, errors) {
+  const lines = source.split("\n");
+  const warnings = [];
+  for (const error of errors) {
+    if (!error.message.startsWith("Expected 'to'")) {
+      continue;
+    }
+    const block = tokens.filter((t) => t.block && (t.line < error.line || (t.line === error.line && t.column <= error.column))).pop();
+    if (block === undefined) {
+      continue;
+    }
+    const text = block.value.split("\n");
+    const target = /^\s*(to\s+\S.*?)\s*$/.exec(text.at(-1));
+    const at = block.line + text.length - 1;
+    if (target === null || text.length < 2 || !/^\s*\|/.test(lines[at - 1])) {
+      continue;
+    }
+    lines[at - 1] = lines[at - 1].replace(/^(\s*)\|\s*/, "$1");
+    warnings.push({ message: "Put '" + target[1] + "' on its own line after the block, without |. The script ran.", line: at, column: 1 });
+  }
+  return warnings.length === 0 ? null : { source: lines.join("\n"), warnings };
+}
+
+// the advice for """ in the text of a raw string, such as a Python file with docstrings;
+// the target comes from a later """ to <target> line, if there is one
+function docstringAdvice(source, fromLine) {
+  const later = source.split("\n").slice(fromLine).map((line) => /^\s*"{3,}\s*(to\s+\S+)\s*$/.exec(line)).find((match) => match !== null);
+  const target = later === undefined ? "to @/file" : later[1];
+  return "For a Python file with docstrings, use a | block: write, then each line with | in front, then '" + target + "' on its own line.";
 }
 
 // the warning for a | block on the line of its command, and two hints for errors that came from a block or a raw string;
@@ -58,11 +98,20 @@ function blockHints(tokens, errors, source) {
     }
     return { errors, warnings };
   }
+  // a raw string that opens with 6 or more quotes, with text on the same line: a docstring after """
+  for (const error of errors) {
+    const quotes = /^Unterminated raw string: it opens with (\d+) quotes/.exec(error.message);
+    const rest = quotes === null ? "" : (source.split("\n")[error.line - 1] || "").slice(error.column - 1 + Number(quotes[1]));
+    if (quotes !== null && Number(quotes[1]) >= 6 && rest.trim() !== "") {
+      const message = "Unterminated raw string: it opens with " + quotes[1] + ' quotes. ' + docstringAdvice(source, error.line);
+      return { errors: [{ message, line: error.line, column: error.column }], warnings };
+    }
+  }
   // a raw string that closed on its own line, with """ later, and every error after it: the text held """
   const after = (error, token) => error.line > token.line || (error.line === token.line && error.column > token.column);
   const raw = tokens.find((t) => t.rawClose && t.rawClose.line === t.line && source.slice(t.end).includes('"""') && errors.every((error) => after(error, t)));
   if (raw !== undefined) {
-    const message = "This raw string ended at line " + raw.rawClose.line + ", column " + raw.rawClose.column + ', because the text holds """. For code, use a | text block (write, then lines that start with |, then to @/file on its own line), or open with 4 quotes';
+    const message = "This raw string ended at line " + raw.rawClose.line + ", column " + raw.rawClose.column + ', because the text holds """. ' + docstringAdvice(source, raw.line);
     return { errors: [{ message, line: raw.line, column: raw.column }], warnings };
   }
   // "Expected 'to'" after a block whose last line ends with "to <path>": the target went into the block

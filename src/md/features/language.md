@@ -214,3 +214,10 @@ Source: the SAIS '27 eval runs of 0.1.5 (tmp/SAIS_FIXES_2026-12-18.md). The auth
 - Approved (built): `list all @/` works as `list all of @/`. (The handoff named `list @/`, which already worked: the eval errors came from `list all @/`.)
 - Approved (built): the `#` line warning ends with `The script ran.`, so the agent does not run it again.
 - Approved (built): `today` (`'2026-12-18'`) and `now` (`'2026-12-18T14:05:00-07:00'`), the local clock. Trusted. The audit records the value (kind `clock`). No policy switch. A variable named `today` or `now` hides them, so old scripts work.
+
+### SAIS eval fixes (2026-12-19)
+
+Source: SAIS runs of 0.1.6 (tmp/SAIS_FIXES_2026-12-19.md). Luna had about 116 failed scripts with `| to <file>` as the last block line, and about 100 with a raw string that starts with a docstring.
+
+- Approved (built): if a command gives `Expected 'to'` after a `|` block, and the last block line is only `to <target>` (after `|` and spaces), that line is the target, not text. It works for each command that takes `to` (write, append, and the others), as the parser moves the line out of the block and parses again. The script runs, with a warning: `Put 'to @/release.py' on its own line after the block, without |. The script ran.` The text has no line break from the `to` line. A block with `to` after it keeps a `to` line as text. `""" to <target>` is not accepted.
+- Approved (built): the raw string error names the fix for docstrings: `This raw string ended at line 2, column 39, because the text holds """. For a Python file with docstrings, use a | block: write, then each line with | in front, then 'to @/release.py' on its own line.` The target comes from a later `""" to <target>` line, else `@/file`. A raw string that opens with 6 or more quotes, with text on the same line, gives the same advice: `Unterminated raw string: it opens with 6 quotes. For a Python file ...`. One error, as before. The raw string rules do not change (the human decided: a special rule is hard to explain).

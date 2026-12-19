@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.8] - 2026-12-19
+
+* A `|` block whose last line is `| to <file>` works, with a warning: that line is the target
+* A raw string with `"""` in its text, such as a Python docstring, gives an error that shows the `|` block form, with the target
+
 ## [0.1.7] - 2026-12-19
 
 * Added `git fetch <branch>`: gets one branch from origin as `origin/<branch>`, and changes no files. The new commits make the session untrusted

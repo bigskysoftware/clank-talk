@@ -52,8 +52,6 @@ test("2: a | block on the line of its command works, with a warning", async () =
 test("2: 'to <file>' inside a block names the fix", async () => {
   const root = await project();
   const hint = "Put 'to @/b.txt' on its own line after the block, without |";
-  const inBlock = messages((await run("# t\nwrite\n| x = 1\n|  to @/b.txt", { root })).errors);
-  assert.ok(inBlock.some((message) => message.startsWith("Expected 'to'") && message.endsWith(hint)), inBlock.join("\n"));
   const sameLine = messages((await run("# t\nwrite | hello to @/b.txt", { root })).errors);
   assert.ok(sameLine.some((message) => message.startsWith("Expected 'to'") && message.endsWith(hint)), sameLine.join("\n"));
 });
@@ -62,7 +60,7 @@ test('3: a raw string that ends at a """ in the text names the cause, with one e
   const root = await project();
   const result = await run('# raw\nwrite """x"""\ny = 1\n""" to @/c.py', { root });
   assert.deepEqual(result.errors.map((error) => [error.message.split(".")[0], error.line, error.column]), [['This raw string ended at line 2, column 11, because the text holds """', 2, 7]]);
-  assert.match(result.errors[0].message, /use a \| text block/);
+  assert.match(result.errors[0].message, /use a \| block: write, then each line with \| in front, then 'to @\/c\.py' on its own line\.$/);
   // a raw string that is fine gives no such error
   assert.deepEqual((await run('# raw\nwrite """a "b" c""" to @/d.txt', { root })).errors, []);
 });
@@ -118,4 +116,37 @@ test("7: now has the offset of the local zone", () => {
   const zone = (offset < 0 ? "-" : "+") + String(Math.floor(Math.abs(offset) / 60)).padStart(2, "0") + ":" + String(Math.abs(offset) % 60).padStart(2, "0");
   assert.equal(clockText("now", date), "2026-12-18T14:05:00" + zone);
   assert.equal(clockText("today", date), "2026-12-18");
+});
+
+// see tmp/SAIS_FIXES_2026-12-19.md
+
+test("0.1.8 1: '| to <file>' as the last block line is the target, with a warning", async () => {
+  const root = await project();
+  const result = await run('# t\nwrite\n| """Release tags."""\n|\n| import re\n|   to @/release.py\nprint read @/release.py', { root });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(messages(result.warnings), ["Put 'to @/release.py' on its own line after the block, without |. The script ran."]);
+  assert.equal(result.warnings[0].line, 6);
+  assert.equal(await fs.readFile(path.join(root, "release.py"), "utf8"), '"""Release tags."""\n\nimport re');
+  // a block on the line of its command, and append, too
+  const same = await run("# t\nappend | x\n| to @/release.py", { root });
+  assert.deepEqual(same.errors, []);
+  assert.equal(await fs.readFile(path.join(root, "release.py"), "utf8"), '"""Release tags."""\n\nimport re' + "x");
+  // a block with a target after it keeps a 'to' line as text
+  await run("# t\nwrite\n| go\n| to @/x\nto @/b.txt", { root });
+  assert.equal(await fs.readFile(path.join(root, "b.txt"), "utf8"), "go\nto @/x");
+  // only 'to <target>': '""" to <target>' stays an error
+  const quoted = await run('# t\nwrite\n| x\n| """ to @/c.txt', { root });
+  assert.ok(quoted.errors.length > 0);
+});
+
+test('0.1.8 2: a raw string that starts with a docstring names the | block and the target', async () => {
+  const root = await project();
+  const result = await run('# t\nwrite """Release tags."""\n\nimport re\n""" to @/release.py', { root });
+  assert.deepEqual(messages(result.errors), ['This raw string ended at line 2, column 23, because the text holds """. For a Python file with docstrings, use a | block: write, then each line with | in front, then \'to @/release.py\' on its own line.']);
+  // 6 quotes, with text on the same line
+  const six = await run('# t\nwrite """"""Release tags."""\nimport re\n""" to @/release.py', { root });
+  assert.deepEqual(messages(six.errors), ['Unterminated raw string: it opens with 6 quotes. For a Python file with docstrings, use a | block: write, then each line with | in front, then \'to @/release.py\' on its own line.']);
+  // no target line: @/file
+  const none = await run('# t\nprint """"""x', { root });
+  assert.deepEqual(messages(none.errors), ['Unterminated raw string: it opens with 6 quotes. For a Python file with docstrings, use a | block: write, then each line with | in front, then \'to @/file\' on its own line.']);
 });
