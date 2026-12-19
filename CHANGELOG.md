@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.7] - 2026-12-19
+
+* Added `git fetch <branch>`: gets one branch from origin as `origin/<branch>`, and changes no files. The new commits make the session untrusted
+* A `git merge`, `rebase` or `switch` to a branch from origin, such as `origin/main`, makes the session untrusted, as a pull does
+* Fixed `replace` in a line from `lines of`: it changes the variable. A line from a file (from `find`) gives an error that says how to change the file
+
 ## [0.1.6] - 2026-12-18
 
 * `today` and `now`: the local date and time

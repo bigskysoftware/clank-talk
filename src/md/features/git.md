@@ -92,3 +92,9 @@ What already protects us: scripts cannot write hidden files, so a script cannot 
 - The audit shows them as written: `stash`, `stash pop`, `restore a.txt  1 file`, `pull origin main  fast-forward`, `blame a.txt`, `tag v1.0`.
 - Approved (built, 2026-11-11): `git commit ./a.js, ./b.js with '...'` takes files with commas and no brackets, as the arguments of `run` do. Why: agents wrote it that way and got an error.
 - Approved (built, 2026-11-11): `git push tag '<name>'` sends one tag that is here to origin, as `refs/tags/<name>`, never with force, so a tag that is on origin is never moved. It has the checks and the question of a push. Why: the release tag needed a shell.
+
+## git fetch, and branches from origin (2026-12-19)
+
+- Approved (built): `git fetch <branch>`: one branch from origin to `origin/<branch>`, `--no-recurse-submodules`, with the hardening of a push. The files do not change. `deny fetch` denies it. A remote folder inside the project is refused, as for pull. The new commits on `origin/<branch>` (up to 50, one line each) are an untrusted input of session taint. The audit shows `fetch origin <branch>`.
+- Approved (built): a `git merge`, `git rebase onto` or `git switch to` a branch from origin is an untrusted input, with the changed files, as for a pull. A branch from origin is a ref under `refs/remotes/` (such as `origin/main`), or for switch, a name that is only on origin.
+- Why: the human fetched a branch outside ClankTalk, and the agent merged `origin/<branch>` with no taint. ClankTalk had no fetch, so the agent could not get the branch itself.

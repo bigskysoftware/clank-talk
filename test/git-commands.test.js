@@ -383,6 +383,53 @@ test("git pull is fast-forward only, and the pulled changes make the project unt
   }
 });
 
+test("git fetch gets a branch from origin, changes no files, and the new commits make the project untrusted", async () => {
+  const origin = await repo();
+  const clone = await fs.mkdtemp(path.join(os.tmpdir(), "clank-gitclone-"));
+  const other = await fs.mkdtemp(path.join(os.tmpdir(), "clank-gitclone-"));
+  try {
+    execFileSync("git", ["clone", "-q", origin.dir, clone]);
+    execFileSync("git", ["clone", "-q", origin.dir, other]);
+    origin.g(["switch", "-q", "-c", "fix"]);
+    await fs.writeFile(path.join(origin.dir, "a.txt"), "from someone else\n");
+    origin.g(["commit", "-q", "-am", "theirs"]);
+    const result = await run("git fetch 'fix'\nprint the session is untrusted", { root: clone });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.output.at(-1), "true");
+    assert.equal(await fs.readFile(path.join(clone, "a.txt"), "utf8"), "one\n");
+    assert.match(execFileSync("git", ["log", "--oneline", "origin/fix"], { cwd: clone, encoding: "utf8" }), /theirs/);
+    // a policy that denies fetch denies it
+    const denied = await run("git fetch 'fix'", { root: clone, policy: { name: "p.talk", source: "policy 'p'\ndeny fetch" } });
+    assert.match(denied.errors[0].message, /fetch/);
+    // a branch that the human fetched: the merge makes the project untrusted
+    execFileSync("git", ["fetch", "-q", "origin", "fix"], { cwd: other });
+    const merged = await run("print the session is untrusted\ngit merge 'origin/fix'\nprint the session is untrusted", { root: other });
+    assert.deepEqual(merged.errors, []);
+    assert.equal(merged.output[0], "false");
+    assert.equal(merged.output.at(-1), "true");
+    assert.equal(await fs.readFile(path.join(other, "a.txt"), "utf8"), "from someone else\n");
+  } finally {
+    await fs.rm(origin.dir, { recursive: true, force: true });
+    await fs.rm(clone, { recursive: true, force: true });
+    await fs.rm(other, { recursive: true, force: true });
+  }
+});
+
+test("a merge of a local branch does not make the project untrusted", async () => {
+  const { dir, g, go } = await repo();
+  try {
+    g(["switch", "-q", "-c", "local"]);
+    await fs.writeFile(path.join(dir, "a.txt"), "mine\n");
+    g(["commit", "-q", "-am", "mine"]);
+    g(["switch", "-q", "-"]);
+    const result = await go("git merge 'local'\nprint the session is untrusted");
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.output.at(-1), "false");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("git pull refuses a remote inside the project", async () => {
   const { dir, g, go } = await repo();
   try {

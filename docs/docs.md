@@ -714,11 +714,12 @@ After your agent reads the sub-agents response, the whole session is _tainted_.
 
 #### How Tainting Works
 
-Three things can taint a ClankTalk session:
+Four things can taint a ClankTalk session:
 
 - a `fetch`
 - a call to an `untrusted tool`
 - the answer of a subagent
+- code from origin: a `git pull`, a `git fetch`, or a `git merge`, `rebase` or `switch` to a branch from origin
 
 Each time, ClankTalk saves a copy of the text in `.talk/untrusted/<session>/`, with where it came from and when.  
 Your agent cannot change or delete these files, so you can always see what it read.

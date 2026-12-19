@@ -2936,8 +2936,8 @@ async function runGit(command, state) {
   } else if (GIT_WRITES.includes(command.operation)) {
     checkDenied("writes", state, command);
   }
-  // a pull uses the network
-  if (command.operation === "pull") {
+  // a pull and a fetch use the network
+  if (command.operation === "pull" || command.operation === "fetch") {
     checkDenied("fetch", state, command);
   }
   await runHooks("before", ["git"], step, state, command);
@@ -2968,8 +2968,8 @@ async function runGit(command, state) {
   if (command.operation === "rebase") {
     await checkRebase(step.branch, state, env, command);
   }
-  if (command.operation === "push" || command.operation === "pull") {
-    await checkPushRemote(state, env, command, command.operation === "pull");
+  if (["push", "pull", "fetch"].includes(command.operation)) {
+    await checkPushRemote(state, env, command, command.operation !== "push");
   }
   // pull: the current branch; remember where it was, to find the changed files after
   let pulledFrom = null;
@@ -2981,6 +2981,15 @@ async function runGit(command, state) {
     step.branch = current;
     args.push(current);
     pulledFrom = await gitCheck(["rev-parse", "HEAD"], state, env, command);
+  }
+  // a merge, rebase or switch to a branch from origin: code from other people, as for a pull
+  if (["merge", "rebase", "switch"].includes(command.operation) && !command.create && (await fromOrigin(command.operation, step.branch, state, env, command))) {
+    pulledFrom = await gitCheck(["rev-parse", "HEAD"], state, env, command);
+  }
+  // fetch: where origin's branch was, to find the new commits after
+  let fetchedFrom = null;
+  if (command.operation === "fetch") {
+    fetchedFrom = await originHead(step.branch, state, env, command);
   }
   // pull: fetch first, so the change hooks can see what the pull will change; then merge without the network
   let runArgs = args;
@@ -3030,8 +3039,9 @@ async function runGit(command, state) {
     }
   }
 
-  const forPush = command.operation === "push";
-  const result = await spawnProgram("git", [...guardArgs(forPush), ...runArgs], state.root, gitEnv(process.env, forPush), state.timeLimit, state, command);
+  // push and fetch use the network, with the hardening of a push
+  const network = command.operation === "push" || command.operation === "fetch";
+  const result = await spawnProgram("git", [...guardArgs(network), ...runArgs], state.root, gitEnv(process.env, network), state.timeLimit, state, command);
   if (result.code !== 0 && command.operation === "rebase") {
     await stopRebase(state, env, command);
   }
@@ -3052,11 +3062,22 @@ async function runGit(command, state) {
     }
     await changeHooks("after", change, state, command, after === before ? "no change" : "put back as in the last commit");
   }
-  // pull: code from other people; the changed files go to the store, so the project is untrusted
+  // pull, and a merge, rebase or switch to a branch from origin: code from other people;
+  // the changed files go to the store, so the project is untrusted
   if (pulledFrom !== null) {
     const changed = await gitCheck(["diff", "--name-only", pulledFrom, "HEAD"], state, env, command);
     if (changed !== "") {
-      await noteUntrusted(state, "git pull origin " + step.branch, "The pull changed these files:\n" + changed, command);
+      await noteUntrusted(state, "git " + shown.target, "The " + command.operation + " changed these files:\n" + changed, command);
+    }
+  }
+  // fetch: the new commits on origin's branch are code from other people, and a later merge or show can use them
+  if (fetchedFrom !== null) {
+    const now = await originHead(step.branch, state, env, command);
+    if (now !== "" && now !== fetchedFrom) {
+      const commits = await gitCheck(["log", "--oneline", "--no-show-signature", "-n", "50", (fetchedFrom === "" ? "HEAD" : fetchedFrom) + ".." + now], state, env, command);
+      if (commits !== "") {
+        await noteUntrusted(state, "git " + shown.target, "The fetch got these commits on origin/" + step.branch + ":\n" + commits, command);
+      }
     }
   }
   // a .env file in git must not show in a diff either, since scripts cannot read it
@@ -3106,7 +3127,7 @@ function gitExample(command, name) {
   if (command.operation === "rebase") {
     return "git rebase onto " + name;
   }
-  return "git merge " + name;
+  return "git " + command.operation + " " + name;
 }
 
 // the files that a git write will change, before it runs: the change hooks run for each of them, and a reject
@@ -3153,6 +3174,21 @@ async function gitCheck(args, state, env, command) {
   return result.output.trimEnd();
 }
 
+// the commit of origin/<branch>, or "" if there is none
+async function originHead(branch, state, env, command) {
+  const result = await spawnProgram("git", [...guardArgs(), "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch], state.root, env, state.timeLimit, state, command);
+  return result.code === 0 ? result.output.trim() : "";
+}
+
+// true if the branch comes from origin: a ref under refs/remotes, or for switch, a name that is only on origin
+async function fromOrigin(op, branch, state, env, command) {
+  if (op === "switch") {
+    const local = await spawnProgram("git", [...guardArgs(), "rev-parse", "--verify", "--quiet", "refs/heads/" + branch], state.root, env, state.timeLimit, state, command);
+    return local.code !== 0;
+  }
+  return (await gitCheck(["rev-parse", "--symbolic-full-name", branch], state, env, command)).startsWith("refs/remotes/");
+}
+
 // a remote that is a folder runs its own hooks on a push, and the hardened settings do not reach it;
 // a folder inside the project can hold hooks that the agent wrote, so a push to it is refused
 // a folder outside the project is the human's; see src/md/features/git.md
@@ -3171,7 +3207,7 @@ async function checkPushRemote(state, env, command, forPull = false) {
     const absolute = nodePath.resolve(state.root, folder);
     const real = await fs.realpath(absolute).catch(() => absolute);
     if (isInside(absolute, state.root) || isInside(real, realRoot)) {
-      throw new ScriptError((forPull ? "git pull cannot use" : "git push cannot go to") + " a remote inside the project, because it runs that repo's hooks, and a script can write them: " + url, command);
+      throw new ScriptError((forPull ? "git " + command.operation + " cannot use" : "git push cannot go to") + " a remote inside the project, because it runs that repo's hooks, and a script can write them: " + url, command);
     }
   }
 }
@@ -3441,6 +3477,15 @@ async function gitArgs(command, state, step) {
   // pull: the current branch from origin, fast-forward only, with the hardening of a push
   if (op === "pull") {
     return ["pull", "--ff-only", "--no-rebase", "--no-recurse-submodules", "origin"];
+  }
+  // fetch: one branch from origin, to origin/<branch>; the files do not change
+  if (op === "fetch") {
+    const name = await branchName(command, state);
+    if (!isSafeBranchName(name)) {
+      throw new ScriptError("Not a safe branch name: " + describe(name) + ". Use letters, digits, -, _, / and .", command.value);
+    }
+    step.branch = name;
+    return ["fetch", "--no-recurse-submodules", "origin", name];
   }
   throw new ScriptError("Unknown git operation: " + op, command);
 }
@@ -5196,6 +5241,9 @@ function gitShown(op, step, args) {
   }
   if (op === "pull") {
     return { target: "pull origin " + step.branch, details: "fast-forward" };
+  }
+  if (op === "fetch") {
+    return { target: "fetch origin " + step.branch, details: "" };
   }
   if (op === "push" && step.tag !== undefined) {
     return { target: "push tag " + step.tag, details: "" };

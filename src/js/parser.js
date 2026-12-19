@@ -26,7 +26,7 @@ const FILE_EXTENSIONS = ["md", "txt", "js", "mjs", "ts", "json", "py", "html", "
 // words that join values, so they never start one: "set sorted to 5" sets a variable named sorted
 const LINK_WORDS = ["because", "to", "is", "and", "or", "of", "in", "with", "within", "as", "then", "matches", "contains", "starts", "ends", "does", "index", "by", "onto", "else", "end"];
 
-export const GIT_OPERATIONS = ["status", "diff", "log", "show", "branches", "branch", "switch", "commit", "merge", "rebase", "move", "push", "delete", "stash", "stashes", "restore", "pull", "blame", "tag", "tags"];
+export const GIT_OPERATIONS = ["status", "diff", "log", "show", "branches", "branch", "switch", "commit", "merge", "rebase", "move", "push", "delete", "stash", "stashes", "restore", "pull", "fetch", "blame", "tag", "tags"];
 
 /**
  * @typedef {Object} ParseError
@@ -1205,6 +1205,7 @@ function parseSource(source, options) {
   //   git status    git diff [<path>]    git log [<count>]    git show <commit>
   //   git branches  git branch
   //   git switch to [new branch] <branch>    git commit <files> with <message>    git merge <branch>    git delete branch <branch>
+  //   git pull    git fetch <branch>
   function parseGit(token) {
     const op = current();
     if (op === undefined || op.type !== "word" || !GIT_OPERATIONS.includes(op.value)) {
@@ -1237,8 +1238,8 @@ function parseSource(source, options) {
         command.pop = true;
       }
     }
-    // git show <commit>, git merge <branch>, git delete branch <branch>, git restore <files>, git blame <file>, git tag <name>
-    if (["show", "merge", "delete", "restore", "blame", "tag"].includes(op.value)) {
+    // git show <commit>, git merge <branch>, git delete branch <branch>, git restore <files>, git blame <file>, git tag <name>, git fetch <branch>
+    if (["show", "merge", "delete", "restore", "blame", "tag", "fetch"].includes(op.value)) {
       command.value = parseExpression();
       if (command.value === null) {
         return null;

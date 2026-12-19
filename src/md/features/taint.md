@@ -15,7 +15,7 @@ Replaces the labels on values below. Why: labels follow values inside one script
 
 ### The flag
 
-- Approved (built): after the agent sees untrusted text, the session is untrusted. Sources: fetch, an `untrusted tool`, a subagent (its answer, also from `process` and `stop`).
+- Approved (built): after the agent sees untrusted text, the session is untrusted. Sources: fetch, an `untrusted tool`, a subagent (its answer, also from `process` and `stop`). Also git: a pull, a fetch, and a merge, rebase or switch to a branch from origin (2026-12-19; see git.md).
 - Approved (built): the session stays untrusted while at least one untrusted input is not approved, in any session of the project. Why: a resumed conversation gets a new session, but the injection is still in the model's context (code review 2). The syntax stays `the session is untrusted`.
 - Approved (built, 2026-11-17): `clank-talk taint add --session <name> --source <text>`, with the text on stdin, keeps an untrusted input for a session, with an audit line. It only adds taint. Why: mr-klanky carries messages and notes between agents; when the writer is tainted, it taints the agent that gets the text, and it holds no messages. The human reviews in one place, `/taint`. The session name is only a label: it groups the input in `/taint`. Taint is for the whole root, so it does not pick who is tainted. Rejected (2026-11-17): `--client <harness> --session <full id>`: script sessions get random names (`sessionName` in host.js), so a full id gives no exact match.
 - Approved (built): the flag comes from the store on disk, so it holds across scripts and host restarts. A run with no session name uses the folder `default`.
